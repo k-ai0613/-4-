@@ -2,17 +2,17 @@ import { SoundEffect, SoundTheme } from '@/types';
 
 // 固定の効果音（拡張子ごとのパスを用意）
 const FIXED_SOUNDS = {
-  draw: ['/sounds/default/draw.mp3'],
-  win: ['/sounds/default/win.mp3'],
-  reset: ['/sounds/default/reset.mp3']
+  draw: ['/sounds/draw.mp3'],
+  win: ['/sounds/win.mp3'],
+  reset: ['/sounds/reset.wav']
 };
 
 // デフォルトの効果音設定
 export const DEFAULT_SOUND_THEME: SoundTheme = {
   name: 'custom',
   effects: {
-    placement: '/sounds/default/placement.mp3',
-    rotation: '/sounds/default/rotation.mp3',
+    placement: '/sounds/place.wav',
+    rotation: '/sounds/rotate.wav',
     win: FIXED_SOUNDS.win[0],
     draw: FIXED_SOUNDS.draw[0],
     reset: FIXED_SOUNDS.reset[0]
@@ -27,17 +27,27 @@ export const SOUND_THEMES: SoundTheme[] = [
 // AudioContextを遅延初期化するための変数
 let audioContext: AudioContext | null = null;
 
+// ブラウザがWeb Audio APIをサポートしているか確認
+const isAudioSupported = typeof window !== 'undefined' && 
+                        (window.AudioContext || (window as any).webkitAudioContext);
+
 // 効果音をロードして再生するクラス
 class SoundPlayer {
   private audioCache: Map<string, AudioBuffer> = new Map();
   private enabled: boolean = true;
   private currentTheme: SoundTheme = DEFAULT_SOUND_THEME;
   private failedSounds: Set<string> = new Set();
+  private loadPromises: Map<string, Promise<AudioBuffer | null>> = new Map();
   
   constructor() {
     // ローカルストレージからカスタムテーマを読み込む（クライアントサイドでのみ実行）
     if (typeof window !== 'undefined') {
       this.loadCustomSoundSettings();
+      
+      // ユーザーインタラクション後にオーディオコンテキストを初期化
+      document.addEventListener('click', () => {
+        this.initAudioContext();
+      }, { once: true });
     }
   }
   
@@ -100,56 +110,146 @@ class SoundPlayer {
     }
   }
   
-  // AudioContextの初期化
-  private initAudioContext(): AudioContext {
-    if (!audioContext) {
-      audioContext = new (window.AudioContext || (window as any).webkitAudioContext)();
+  // 効果音の有効/無効を切り替え
+  public toggleEnabled(): boolean {
+    this.enabled = !this.enabled;
+    return this.enabled;
+  }
+  
+  // 効果音が有効かどうか
+  public isEnabled(): boolean {
+    return this.enabled;
+  }
+  
+  // AudioContextの初期化（ユーザージェスチャーが必要なためメソッド化）
+  private initAudioContext(): AudioContext | null {
+    if (!isAudioSupported) {
+      console.warn('このブラウザはWeb Audio APIをサポートしていません');
+      return null;
     }
+    
+    if (!audioContext) {
+      try {
+        audioContext = new (window.AudioContext || (window as any).webkitAudioContext)();
+        console.log('AudioContext初期化: 状態=', audioContext.state);
+      } catch (error) {
+        console.error('AudioContextの初期化に失敗:', error);
+        return null;
+      }
+    }
+    
+    // サスペンド状態の場合は再開
+    if (audioContext.state === 'suspended') {
+      audioContext.resume().catch(error => {
+        console.warn('AudioContextの再開に失敗:', error);
+      });
+    }
+    
     return audioContext;
   }
   
+  // AudioContextを再開（外部からも呼び出せるように）
+  public resumeAudioContext(): void {
+    if (!audioContext) {
+      this.initAudioContext();
+      return;
+    }
+    
+    if (audioContext.state === 'suspended') {
+      audioContext.resume().catch(error => {
+        console.warn('AudioContextの再開に失敗:', error);
+      });
+    }
+  }
+  
   // AudioBufferをロード
-  private async loadSound(url: string): Promise<AudioBuffer | null> {
+  private loadSound(url: string): Promise<AudioBuffer | null> {
+    // 既にキャッシュにある場合
     if (this.audioCache.has(url)) {
-      return this.audioCache.get(url)!;
+      return Promise.resolve(this.audioCache.get(url)!);
     }
     
+    // 読み込みに失敗したことがある場合
     if (this.failedSounds.has(url)) {
-      return null;
+      return Promise.resolve(null);
     }
     
-    try {
-      const context = this.initAudioContext();
-      const response = await fetch(url);
-      
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
-      
-      const arrayBuffer = await response.arrayBuffer();
-      
+    // 同じURLのロードが進行中の場合は既存のPromiseを返す
+    if (this.loadPromises.has(url)) {
+      return this.loadPromises.get(url)!;
+    }
+    
+    // AudioContextが利用可能かチェック
+    const context = this.initAudioContext();
+    if (!context) {
+      // AudioContextが利用できない場合
+      console.error('AudioContextが利用できません');
+      return Promise.resolve(null);
+    }
+    
+    // 新しい読み込み処理を開始
+    const loadPromise = new Promise<AudioBuffer | null>(async (resolve) => {
       try {
-        const audioBuffer = await context.decodeAudioData(arrayBuffer);
-        this.audioCache.set(url, audioBuffer);
-        return audioBuffer;
-      } catch (decodeError) {
-        console.error('音声デコードエラー:', url, decodeError);
-        this.failedSounds.add(url);
+        console.log(`音声ファイルの読み込み開始: ${url}`);
+        const response = await fetch(url);
         
-        // デフォルトの音に戻す
-        const effectType = Object.entries(this.currentTheme.effects)
-          .find(([_, path]) => path === url)?.[0] as keyof SoundEffect | undefined;
-        
-        if (effectType && DEFAULT_SOUND_THEME.effects[effectType]) {
-          return this.loadSound(DEFAULT_SOUND_THEME.effects[effectType]);
+        if (!response.ok) {
+          throw new Error(`HTTP error! status: ${response.status}`);
         }
         
-        return null;
+        const arrayBuffer = await response.arrayBuffer();
+        
+        try {
+          const audioBuffer = await context.decodeAudioData(arrayBuffer);
+          console.log(`音声デコード成功: ${url}`);
+          this.audioCache.set(url, audioBuffer);
+          resolve(audioBuffer);
+        } catch (decodeError) {
+          console.error('音声デコードエラー:', url, decodeError);
+          this.failedSounds.add(url);
+          resolve(null);
+        }
+      } catch (error) {
+        console.error('音声の読み込みに失敗:', url, error);
+        this.failedSounds.add(url);
+        resolve(null);
+      } finally {
+        // 完了したらマップから削除
+        this.loadPromises.delete(url);
       }
+    });
+    
+    // 進行中のPromiseを記録
+    this.loadPromises.set(url, loadPromise);
+    return loadPromise;
+  }
+  
+  // Audio要素で再生を試みる（フォールバック）
+  private playWithAudioElement(url: string): void {
+    try {
+      const audio = new Audio(url);
+      audio.volume = 1.0;
+      
+      // 読み込みエラー時
+      audio.onerror = (e) => {
+        console.error(`オーディオ要素でのエラー: ${url}`, e);
+      };
+      
+      // 再生の準備ができたら
+      audio.oncanplaythrough = () => {
+        console.log(`Audio要素で再生準備完了: ${url}`);
+        const playPromise = audio.play();
+        if (playPromise) {
+          playPromise.catch(error => {
+            console.error(`Audio要素での再生失敗: ${url}`, error);
+          });
+        }
+      };
+      
+      // ロード開始
+      audio.load();
     } catch (error) {
-      console.error('音声の読み込みに失敗:', url, error);
-      this.failedSounds.add(url);
-      return null;
+      console.error(`Audio要素の作成に失敗: ${url}`, error);
     }
   }
   
@@ -159,50 +259,41 @@ class SoundPlayer {
     
     try {
       const soundUrl = this.currentTheme.effects[effectType];
+      console.log(`効果音の再生を試みます: ${effectType} => ${soundUrl}`);
       
-      // 固定サウンドの場合、配列から適切なファイルを試す
-      let audioBuffer: AudioBuffer | null = null;
-      
-      if (['win', 'draw', 'reset'].includes(effectType)) {
-        // 固定サウンドは複数の形式を順番に試す
-        const soundUrls = FIXED_SOUNDS[effectType as 'win' | 'draw' | 'reset'];
-        
-        for (const url of soundUrls) {
-          audioBuffer = await this.loadSound(url);
-          if (audioBuffer) break; // 成功したらループを抜ける
-        }
-      } else {
-        // 通常の効果音
-        audioBuffer = await this.loadSound(soundUrl);
-      }
-      
-      // オーディオバッファが取得できない場合はデフォルトのものを試す
-      if (!audioBuffer) {
-        console.log(`${effectType}の代替効果音を使用します`);
-        audioBuffer = await this.loadSound(DEFAULT_SOUND_THEME.effects[effectType]);
-      }
-      
-      // それでも取得できない場合は何もしない
-      if (!audioBuffer) {
-        console.warn(`効果音 ${effectType} を再生できません`);
+      // AudioContextが利用できない場合はAudio要素でフォールバック
+      if (!isAudioSupported) {
+        this.playWithAudioElement(soundUrl);
         return;
       }
       
-      const context = this.initAudioContext();
+      // AudioBufferを取得
+      let audioBuffer = await this.loadSound(soundUrl);
       
+      // 取得できなかった場合はフォールバック
+      if (!audioBuffer) {
+        console.log(`${effectType}の効果音が読み込めませんでした。Audio要素を試します。`);
+        this.playWithAudioElement(soundUrl);
+        return;
+      }
+      
+      // AudioContextが利用可能かチェック
+      const context = this.initAudioContext();
+      if (!context) {
+        this.playWithAudioElement(soundUrl);
+        return;
+      }
+      
+      // 再生
       const source = context.createBufferSource();
       source.buffer = audioBuffer;
       source.connect(context.destination);
       source.start(0);
+      console.log(`効果音を再生しました: ${effectType}`);
     } catch (error) {
       console.error('効果音の再生に失敗:', effectType, error);
       // エラーを無視して処理を続行（サウンドがなくてもゲームは続行可能）
     }
-  }
-  
-  // 効果音の有効/無効を切り替え
-  public setEnabled(enabled: boolean): void {
-    this.enabled = enabled;
   }
   
   // 特定の効果音を設定
@@ -219,41 +310,34 @@ class SoundPlayer {
     
     this.saveCustomSoundSettings(newEffects);
   }
-  
-  // AudioContextを再開（ユーザージェスチャーの後に呼び出す必要がある）
-  public resumeAudioContext(): void {
-    if (audioContext && audioContext.state === 'suspended') {
-      audioContext.resume();
-    }
-  }
 }
 
 // シングルトンインスタンス
-const soundPlayer = typeof window !== 'undefined' ? new SoundPlayer() : null;
+const soundPlayer = new SoundPlayer();
 
-// サウンド再生ユーティリティ関数
-export const playSound = async (effectType: keyof SoundEffect): Promise<void> => {
-  if (soundPlayer) {
-    await soundPlayer.play(effectType);
-  }
-};
+// 効果音を再生する公開関数
+export function playSound(effectType: keyof SoundEffect): void {
+  soundPlayer.play(effectType).catch(error => {
+    console.error('効果音の再生エラー:', error);
+  });
+}
 
-// サウンド設定ユーティリティ関数
-export const setSoundEnabled = (enabled: boolean): void => {
-  if (soundPlayer) {
-    soundPlayer.setEnabled(enabled);
-  }
-};
+// 効果音を設定する公開関数
+export function setSoundEffect(effectType: keyof SoundEffect, soundPath: string): void {
+  soundPlayer.setSoundEffect(effectType, soundPath);
+}
 
-// 個別の効果音を設定するユーティリティ関数
-export const setSoundEffect = (effectType: keyof SoundEffect, soundPath: string): void => {
-  if (soundPlayer) {
-    soundPlayer.setSoundEffect(effectType, soundPath);
-  }
-};
+// 効果音の有効/無効を切り替える公開関数
+export function toggleSoundEnabled(): boolean {
+  return soundPlayer.toggleEnabled();
+}
 
-export const resumeAudioContext = (): void => {
-  if (soundPlayer) {
-    soundPlayer.resumeAudioContext();
-  }
-}; 
+// 効果音が有効かどうかを取得する公開関数
+export function isSoundEnabled(): boolean {
+  return soundPlayer.isEnabled();
+}
+
+// AudioContextを再開する公開関数
+export function resumeAudioContext(): void {
+  soundPlayer.resumeAudioContext();
+} 

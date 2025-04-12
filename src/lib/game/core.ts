@@ -78,6 +78,12 @@ export function rotateBlock(
   return newBoard;
 }
 
+// 勝利ラインの座標を表す型
+export interface WinningLine {
+  line: Array<{row: number, col: number}>;
+  player: PlayerType;
+}
+
 // 勝者をチェック (4つ並んだかどうか)
 export function checkWinner(board: BoardState): PlayerType | 'draw' | null {
   // 行をチェック
@@ -131,6 +137,87 @@ export function checkWinner(board: BoardState): PlayerType | 'draw' | null {
   }
   
   // まだ勝者がいない
+  return null;
+}
+
+// 勝利ラインを検出する関数
+export function findWinningLine(board: BoardState): WinningLine | null {
+  // 行をチェック
+  for (let row = 0; row < 4; row++) {
+    if (
+      board[row][0] !== null &&
+      board[row][0] === board[row][1] &&
+      board[row][1] === board[row][2] &&
+      board[row][2] === board[row][3]
+    ) {
+      return {
+        line: [
+          { row, col: 0 },
+          { row, col: 1 },
+          { row, col: 2 },
+          { row, col: 3 }
+        ],
+        player: board[row][0] as PlayerType
+      };
+    }
+  }
+  
+  // 列をチェック
+  for (let col = 0; col < 4; col++) {
+    if (
+      board[0][col] !== null &&
+      board[0][col] === board[1][col] &&
+      board[1][col] === board[2][col] &&
+      board[2][col] === board[3][col]
+    ) {
+      return {
+        line: [
+          { row: 0, col },
+          { row: 1, col },
+          { row: 2, col },
+          { row: 3, col }
+        ],
+        player: board[0][col] as PlayerType
+      };
+    }
+  }
+  
+  // 対角線をチェック (左上から右下)
+  if (
+    board[0][0] !== null &&
+    board[0][0] === board[1][1] &&
+    board[1][1] === board[2][2] &&
+    board[2][2] === board[3][3]
+  ) {
+    return {
+      line: [
+        { row: 0, col: 0 },
+        { row: 1, col: 1 },
+        { row: 2, col: 2 },
+        { row: 3, col: 3 }
+      ],
+      player: board[0][0] as PlayerType
+    };
+  }
+  
+  // 対角線をチェック (右上から左下)
+  if (
+    board[0][3] !== null &&
+    board[0][3] === board[1][2] &&
+    board[1][2] === board[2][1] &&
+    board[2][1] === board[3][0]
+  ) {
+    return {
+      line: [
+        { row: 0, col: 3 },
+        { row: 1, col: 2 },
+        { row: 2, col: 1 },
+        { row: 3, col: 0 }
+      ],
+      player: board[0][3] as PlayerType
+    };
+  }
+  
   return null;
 }
 

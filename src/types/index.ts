@@ -72,4 +72,6 @@ export interface SoundEffect {
 export interface SoundTheme {
   name: string;
   effects: SoundEffect;
-} 
+}
+
+export type WinningLine = Array<{row: number; col: number}>; 

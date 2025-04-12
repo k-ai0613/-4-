@@ -44,39 +44,70 @@ export function CustomSoundSelector({ onClose }: CustomSoundSelectorProps) {
   
   // 現在の効果音設定
   const [currentSettings, setCurrentSettings] = useState<Record<keyof SoundEffect, string>>({
-    placement: '/sounds/default/placement.mp3',
-    rotation: '/sounds/default/rotation.mp3',
-    win: '/sounds/default/placement.mp3',
-    draw: '/sounds/default/draw.mp3',
-    reset: '/sounds/default/reset.mp3'
+    placement: '/sounds/place.wav',
+    rotation: '/sounds/rotate.wav',
+    win: '/sounds/win.mp3',
+    draw: '/sounds/draw.mp3',
+    reset: '/sounds/reset.wav'
   });
   
   // サウンドの読み込み中フラグ
   const [isLoading, setIsLoading] = useState(true);
+  
+  // エラーメッセージ
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  
+  // APIエラーのデバッグフラグ
+  const [apiDebugInfo, setApiDebugInfo] = useState<any>(null);
 
   // 利用可能なサウンドファイルを取得
   useEffect(() => {
     async function fetchAvailableSounds() {
       setIsLoading(true);
+      setErrorMessage(null);
       try {
         // APIエンドポイントからサウンドファイルリストを取得
         const response = await fetch('/api/sounds');
         
+        // レスポンスのデバッグ情報を保存
+        const responseText = await response.text();
+        let jsonData;
+        try {
+          jsonData = JSON.parse(responseText);
+          setApiDebugInfo(jsonData);
+        } catch (e) {
+          setApiDebugInfo({ error: 'JSONの解析に失敗', text: responseText });
+          throw new Error('JSONの解析に失敗しました: ' + responseText);
+        }
+        
         if (response.ok) {
-          const soundFiles = await response.json();
-          // サウンドファイルを整形
-          const formattedSounds = soundFiles.map((file: string) => ({
-            name: getFileDisplayName(file),
-            path: `/sounds/${file}`
-          }));
+          // 除外するファイルパターン（win, draw, resetと、サブディレクトリのファイル）
+          const excludePattern = /\/(default|nature|retro)\/|\/win\.mp3$|\/draw\.mp3$|\/reset\.mp3$|\/reset\.wav$/i;
           
+          // サウンドファイルを整形
+          const formattedSounds = jsonData
+            .filter((path: string) => {
+              // フォルダ内のファイルとwin/draw/resetファイルを除外
+              return !excludePattern.test(path);
+            })
+            .map((path: string) => {
+              const fileName = path.split('/').pop() || path;
+              return {
+                name: getFileDisplayName(fileName),
+                path: `/${path}`
+              };
+            });
+          
+          console.log('選択可能な効果音:', formattedSounds);
           setAvailableSounds(formattedSounds);
         } else {
           console.error('サウンドファイルの取得に失敗しました。APIレスポンスエラー:', response.status);
+          setErrorMessage(`APIエラー: ${response.status}`);
           setAvailableSounds([]);
         }
       } catch (error) {
         console.error('サウンドファイルの取得に失敗しました:', error);
+        setErrorMessage(`エラー: ${error instanceof Error ? error.message : '不明なエラー'}`);
         setAvailableSounds([]);
       } finally {
         setIsLoading(false);
@@ -124,11 +155,45 @@ export function CustomSoundSelector({ onClose }: CustomSoundSelectorProps) {
     
     // 実際に効果音を設定
     setSoundEffect(effectType, soundPath);
+    
+    // 変更を通知
+    console.log(`効果音を変更しました: ${effectType} => ${soundPath}`);
+    // 任意：選択後のフィードバック
+    playSound(effectType);
   };
 
   // 効果音のプレビュー
   const handlePreviewSound = (soundPath: string) => {
-    // AudioContextを作成
+    console.log('プレビューするサウンド:', soundPath);
+    
+    // Audio要素で再生を試みる
+    try {
+      const audio = new Audio(soundPath);
+      
+      audio.onerror = (e) => {
+        console.error(`Audio要素エラー: ${soundPath}`, e);
+        
+        // AudioContextでフォールバック再生を試みる
+        tryPlayWithAudioContext(soundPath);
+      };
+      
+      const playPromise = audio.play();
+      if (playPromise) {
+        playPromise.catch(error => {
+          console.error(`Audio要素再生失敗: ${soundPath}`, error);
+          tryPlayWithAudioContext(soundPath);
+        });
+      }
+    } catch (error) {
+      console.error(`Audio要素作成失敗: ${soundPath}`, error);
+      
+      // AudioContextでのフォールバック
+      tryPlayWithAudioContext(soundPath);
+    }
+  };
+  
+  // AudioContextを使った再生
+  const tryPlayWithAudioContext = (soundPath: string) => {
     try {
       const audioContext = new (window.AudioContext || (window as any).webkitAudioContext)();
       
@@ -232,11 +297,16 @@ export function CustomSoundSelector({ onClose }: CustomSoundSelectorProps) {
         
         {/* 利用可能な効果音の一覧 */}
         <div className="mb-4">
-          <h3 className="font-semibold mb-2">利用可能な効果音</h3>
+          <h3 className="font-semibold mb-2">利用可能な効果音 ({availableSounds.length}個)</h3>
           
           {isLoading ? (
             <div className="flex justify-center items-center h-20">
               <p>読み込み中...</p>
+            </div>
+          ) : errorMessage ? (
+            <div className="flex flex-col justify-center items-center h-20 text-red-500">
+              <p>{errorMessage}</p>
+              <p className="text-xs mt-2">管理者に問い合わせてください</p>
             </div>
           ) : availableSounds.length === 0 ? (
             <div className="flex justify-center items-center h-20 text-gray-500">
@@ -247,7 +317,7 @@ export function CustomSoundSelector({ onClose }: CustomSoundSelectorProps) {
               {availableSounds.map((sound, index) => (
                 <div key={index} className="flex items-center justify-between py-2 border-b border-gray-200 last:border-b-0">
                   <div>
-                    <span className="text-sm">{sound.name}</span>
+                    <span className="text-sm text-black font-medium">{sound.name}</span>
                   </div>
                   <div className="flex space-x-2">
                     <button
@@ -266,6 +336,18 @@ export function CustomSoundSelector({ onClose }: CustomSoundSelectorProps) {
                   </div>
                 </div>
               ))}
+            </div>
+          )}
+          
+          {/* APIデバッグ情報（開発環境のみ） */}
+          {process.env.NODE_ENV === 'development' && apiDebugInfo && (
+            <div className="mt-2 p-2 bg-gray-100 rounded text-xs">
+              <details>
+                <summary className="cursor-pointer">APIデバッグ情報</summary>
+                <pre className="mt-1 overflow-x-auto">
+                  {JSON.stringify(apiDebugInfo, null, 2)}
+                </pre>
+              </details>
             </div>
           )}
         </div>

@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { BoardState, PlayerType, BlockPosition, RotationDirection, Move, Rotation } from '@/types';
 import { cn } from '@/lib/utils';
+import { findWinningLine } from '@/lib/game/core';
 
 // ブロックの配色を定義
 const BLOCK_COLORS = {
@@ -77,6 +78,7 @@ export function GameBoard({
   const [rotatedCells, setRotatedCells] = useState<Array<{ row: number; col: number }>>([]);
   const [placedCells, setPlacedCells] = useState<Array<{ row: number; col: number }>>([]);
   const [animationKey, setAnimationKey] = useState(0);
+  const [winningLine, setWinningLine] = useState<Array<{ row: number; col: number }>>([]);
   
   // 駒の配置と回転をトラッキング
   useEffect(() => {
@@ -132,6 +134,19 @@ export function GameBoard({
       return () => clearTimeout(timeoutId);
     }
   }, [lastRotation]);
+  
+  // 勝利ライン検出
+  useEffect(() => {
+    if (isGameOver) {
+      const winnerInfo = findWinningLine(board);
+      if (winnerInfo) {
+        setWinningLine(winnerInfo.line);
+      }
+    } else {
+      // ゲームが続行中の場合は勝利ラインをクリア
+      setWinningLine([]);
+    }
+  }, [isGameOver, board]);
   
   // ブロックの座標を取得
   const getBlockCoordinates = (blockIndex: BlockPosition): { startRow: number; startCol: number } => {
@@ -211,16 +226,22 @@ export function GameBoard({
     return getBlockIndexFromPosition(row, col);
   };
 
+  // セルが勝利ラインに含まれるかどうかを判定
+  const isCellInWinningLine = (row: number, col: number): boolean => {
+    return winningLine.some(cell => cell.row === row && cell.col === col);
+  };
+
   return (
     <div className="flex flex-col items-center gap-4">
       {/* ゲームボード */}
       <div className="grid grid-cols-4 gap-1 p-3 bg-gray-900 rounded-xl shadow-xl border border-gray-700" key={`board-${animationKey}`}>
-        {board.map((row, rowIndex) =>
+        {board.flatMap((row, rowIndex) => 
           row.map((cell, colIndex) => {
             const rotationDelay = getRotationAnimationDelay(rowIndex, colIndex);
             const isRotating = rotationDelay !== null;
             const isRotated = isCellRotated(rowIndex, colIndex);
             const isPlaced = isCellPlaced(rowIndex, colIndex);
+            const isInWinningLine = isCellInWinningLine(rowIndex, colIndex);
             const blockIndex = getBlockForCell(rowIndex, colIndex);
             
             return (
@@ -248,12 +269,14 @@ export function GameBoard({
                   </div>
                 )}
                 
-                {cell && (
+                {cell !== null && (
                   <div
                     className={cn(
                       "w-12 h-12 rounded-full transition-all flex items-center justify-center",
                       cell === 'black' ? "bg-gradient-to-br from-gray-900 to-black text-white shadow-lg" : "bg-gradient-to-br from-gray-50 to-white text-black shadow-lg",
-                      isPlaced && "scale-in-center bounce-disc font-bold ring-4 ring-yellow-300"
+                      isPlaced && "scale-in-center bounce-disc font-bold ring-4 ring-yellow-300",
+                      isInWinningLine && "winning-disc animate-pulse ring-4",
+                      isInWinningLine && cell === 'black' ? "ring-yellow-300" : "ring-yellow-500"
                     )}
                   >
                     {/* 駒に小さなマークを付ける */}

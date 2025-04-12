@@ -1,6 +1,12 @@
 import type { NextConfig } from "next";
+// @ts-ignore
+const withPWA = require('next-pwa')({
+  dest: 'public',
+  register: true,
+  skipWaiting: true
+});
 
-const nextConfig: NextConfig = {
+const config = {
   /* config options here */
   eslint: {
     // ESLintエラーがあってもビルドを続行
@@ -9,7 +15,9 @@ const nextConfig: NextConfig = {
   typescript: {
     // TypeScriptエラーがあってもビルドを続行
     ignoreBuildErrors: true,
-  },
+  }
 };
+
+const nextConfig = withPWA(config);
 
 export default nextConfig;

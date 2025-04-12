@@ -101,6 +101,59 @@ body {
   }
 }
 
+/* 勝利ラインのアニメーション */
+@keyframes winning-pulse {
+  0% {
+    transform: scale(1);
+    box-shadow: 0 0 10px 2px rgba(255, 215, 0, 0.5);
+  }
+  50% {
+    transform: scale(1.1);
+    box-shadow: 0 0 20px 5px rgba(255, 215, 0, 0.8);
+  }
+  100% {
+    transform: scale(1);
+    box-shadow: 0 0 10px 2px rgba(255, 215, 0, 0.5);
+  }
+}
+
+.winning-disc {
+  animation: winning-pulse 1.5s infinite ease-in-out;
+  z-index: 10;
+}
+
+/* ディスクの配置アニメーション */
+@keyframes scale-in-center {
+  0% {
+    transform: scale(0);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+.scale-in-center {
+  animation: scale-in-center 0.5s cubic-bezier(0.250, 0.460, 0.450, 0.940) both;
+}
+
+@keyframes bounce-disc {
+  0% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.1);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.bounce-disc {
+  animation: bounce-disc 0.5s ease-in-out 0.5s;
+}
+
 /* 駒の配置アニメーション */
 .scale-in-center {
   animation: simple-scale-in 1s ease-out forwards;
@@ -173,4 +226,66 @@ body {
   background: linear-gradient(135deg, rgba(220, 38, 38, 0.9), rgba(248, 113, 113, 0.9));
   border-bottom: 2px solid rgba(254, 202, 202, 0.5);
   border-right: 2px solid rgba(254, 202, 202, 0.5);
+}
+
+/* 紙吹雪アニメーション */
+.confetti-container {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  z-index: -1;
+}
+
+.confetti-container::before,
+.confetti-container::after {
+  content: '';
+  position: absolute;
+  top: -10px;
+  left: 0;
+  right: 0;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+}
+
+.confetti-container::before {
+  background: linear-gradient(-45deg, #ff9a9e, #fad0c4, #fad0c4, #a18cd1, #fbc2eb);
+  background-size: 800% 800%;
+  animation: confetti-rain 20s linear infinite, gradient-bg 15s ease infinite;
+  mix-blend-mode: overlay;
+  opacity: 0.3;
+}
+
+.confetti-container::after {
+  background-image: 
+    radial-gradient(circle at 25% 25%, #ffdd40 1px, transparent 1px),
+    radial-gradient(circle at 75% 75%, #ff3366 1px, transparent 1px),
+    radial-gradient(circle at 50% 50%, #7fc6ff 2px, transparent 2px),
+    radial-gradient(circle at 30% 70%, #56f23d 1px, transparent 1px),
+    radial-gradient(circle at 70% 30%, #ff8066 1px, transparent 1px);
+  background-size: 80px 80px;
+  background-position: 0 0;
+  animation: confetti-rain 10s linear infinite;
+}
+
+@keyframes confetti-rain {
+  0% {
+    background-position: 0 0;
+  }
+  100% {
+    background-position: 0 600px;
+  }
+}
+
+@keyframes gradient-bg {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
 }

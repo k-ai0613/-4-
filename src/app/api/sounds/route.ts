@@ -15,18 +15,33 @@ export async function GET() {
       return NextResponse.json({ error: 'サウンドディレクトリが見つかりません' }, { status: 404 });
     }
     
-    // soundsディレクトリ直下のファイルのみを取得（サブディレクトリは検索しない）
-    const items = fs.readdirSync(soundsDir, { withFileTypes: true });
+    // すべての音声ファイルを取得する関数
+    const getAllSoundFiles = (dir: string, baseDir = 'sounds'): string[] => {
+      const items = fs.readdirSync(dir, { withFileTypes: true });
+      
+      let results: string[] = [];
+      
+      for (const item of items) {
+        const fullPath = path.join(dir, item.name);
+        // ディレクトリの場合は再帰的に検索
+        if (item.isDirectory()) {
+          const subDir = path.join(baseDir, item.name);
+          results = results.concat(getAllSoundFiles(fullPath, subDir));
+        } 
+        // ファイルの場合は拡張子をチェックして追加
+        else if (SOUND_FILE_EXTENSIONS.includes(path.extname(item.name).toLowerCase())) {
+          results.push(path.join(baseDir, item.name).replace(/\\/g, '/'));
+        }
+      }
+      
+      return results;
+    };
+
+    // すべてのサウンドファイルを取得（パスは相対パスで返す）
+    const soundFiles = getAllSoundFiles(soundsDir);
     
-    // ファイルのみを処理（ディレクトリは無視）
-    const soundFiles = items
-      .filter(item => 
-        // ファイルであること、かつディレクトリ（nature, retro, default）でないこと
-        item.isFile() && 
-        // 拡張子が対象のものであること
-        SOUND_FILE_EXTENSIONS.includes(path.extname(item.name).toLowerCase())
-      )
-      .map(item => item.name);
+    // デバッグ用
+    console.log('取得したサウンドファイル:', soundFiles);
     
     // 結果を返す
     return NextResponse.json(soundFiles);

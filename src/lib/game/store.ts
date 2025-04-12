@@ -107,7 +107,12 @@ const checkGameStateAndSwitchPlayer = (
   if (winner) {
     // サウンド再生
     if (currentState.settings.soundEnabled) {
-      playSound(winner === 'draw' ? 'draw' : 'win');
+      if (winner === 'draw') {
+        playSound('draw');
+      } else {
+        // 勝利音を再生し、少し遅延させてリセット音を鳴らす
+        playSound('win');
+      }
     }
     
     // 勝者を設定
@@ -227,23 +232,36 @@ export const useGameStore = create<GameStore>((set, get) => ({
       if (winner) {
         // サウンド再生
         if (updatedState.settings.soundEnabled) {
-          playSound(winner === 'draw' ? 'draw' : 'win');
+          if (winner === 'draw') {
+            playSound('draw');
+          } else {
+            // 勝利音を鳴らす
+            playSound('win');
+            
+            // 勝利の演出を少し見せるため、UIの更新を少し遅らせる
+            setTimeout(() => {
+              set({ winner, isGameOver: true, isProcessingMove: false });
+            }, 500);
+            return;
+          }
         }
         
-        // 勝者を設定
-        set({ winner, isGameOver: true, isProcessingMove: false });
-        return;
-      }
-      
-      // 次のプレイヤーに交代し、処理完了フラグを下げる
-      const nextPlayer = updatedState.currentPlayer === 'black' ? 'white' : 'black';
-      set({ currentPlayer: nextPlayer, isProcessingMove: false });
-      
-      // PvEモードで、次がAIの手番の場合
-      if (updatedState.settings.gameMode === 'pve' && nextPlayer === 'white') {
-        setTimeout(() => {
-          get().playAITurn();
-        }, 500); // 少し遅延させてAIの動きを見せる
+        // 引き分けの場合はすぐに状態を更新
+        if (winner === 'draw') {
+          set({ winner, isGameOver: true, isProcessingMove: false });
+          return;
+        }
+      } else {
+        // 次のプレイヤーに交代し、処理完了フラグを下げる
+        const nextPlayer = updatedState.currentPlayer === 'black' ? 'white' : 'black';
+        set({ currentPlayer: nextPlayer, isProcessingMove: false });
+        
+        // PvEモードで、次がAIの手番の場合
+        if (updatedState.settings.gameMode === 'pve' && nextPlayer === 'white') {
+          setTimeout(() => {
+            get().playAITurn();
+          }, 500); // 少し遅延させてAIの動きを見せる
+        }
       }
     }, 1500); // 駒配置アニメーション（1000ms）+ 余裕（500ms）
   },
@@ -362,23 +380,36 @@ export const useGameStore = create<GameStore>((set, get) => ({
       if (winner) {
         // サウンド再生
         if (updatedState.settings.soundEnabled) {
-          playSound(winner === 'draw' ? 'draw' : 'win');
+          if (winner === 'draw') {
+            playSound('draw');
+          } else {
+            // 勝利音を鳴らす
+            playSound('win');
+            
+            // 勝利の演出を少し見せるため、UIの更新を少し遅らせる
+            setTimeout(() => {
+              set({ winner, isGameOver: true, isProcessingMove: false });
+            }, 500);
+            return;
+          }
         }
         
-        // 勝者を設定
-        set({ winner, isGameOver: true, isProcessingMove: false });
-        return;
-      }
-      
-      // 次のプレイヤーに交代し、処理完了フラグを下げる
-      const nextPlayer = updatedState.currentPlayer === 'black' ? 'white' : 'black';
-      set({ currentPlayer: nextPlayer, isProcessingMove: false });
-      
-      // PvEモードで、次がAIの手番の場合
-      if (updatedState.settings.gameMode === 'pve' && nextPlayer === 'white') {
-        setTimeout(() => {
-          get().playAITurn();
-        }, 500); // 少し遅延させてAIの動きを見せる
+        // 引き分けの場合はすぐに状態を更新
+        if (winner === 'draw') {
+          set({ winner, isGameOver: true, isProcessingMove: false });
+          return;
+        }
+      } else {
+        // 次のプレイヤーに交代し、処理完了フラグを下げる
+        const nextPlayer = updatedState.currentPlayer === 'black' ? 'white' : 'black';
+        set({ currentPlayer: nextPlayer, isProcessingMove: false });
+        
+        // PvEモードで、次がAIの手番の場合
+        if (updatedState.settings.gameMode === 'pve' && nextPlayer === 'white') {
+          setTimeout(() => {
+            get().playAITurn();
+          }, 500); // 少し遅延させてAIの動きを見せる
+        }
       }
     }, 1500); // 駒配置アニメーション（1000ms）+ 余裕（500ms）
   }
