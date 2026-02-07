@@ -1,23 +1,25 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import availableSoundsData from '@/lib/audio/available-sounds.json';
+import { setSoundEffect, playSound, isSoundEnabled } from '@/lib/audio';
 import { SoundEffect } from '@/types';
-import { playSound, setSoundEffect } from '@/lib/audio';
+import { cn } from '@/lib/utils';
 
-// 変更可能な効果音のタイプ
-const EDITABLE_SOUND_EFFECTS: (keyof SoundEffect)[] = [
-  'placement',
-  'rotation'
-];
+interface CustomSoundSelectorProps {
+  onClose: () => void;
+}
 
-// 固定の効果音タイプ
-const FIXED_SOUND_EFFECTS: (keyof SoundEffect)[] = [
-  'win',
-  'draw',
-  'reset'
-];
+interface AvailableSound {
+  name: string;
+  path: string;
+}
 
-// 効果音の日本語名
+const availableSounds: AvailableSound[] = availableSoundsData;
+
+const CUSTOMIZABLE_SOUNDS: (keyof SoundEffect)[] = ['placement', 'rotation'];
+const NON_CUSTOMIZABLE_SOUNDS: (keyof SoundEffect)[] = ['win', 'draw', 'reset'];
+
 const SOUND_EFFECT_NAMES: Record<keyof SoundEffect, string> = {
   placement: '駒を置く',
   rotation: '回転',
@@ -26,342 +28,169 @@ const SOUND_EFFECT_NAMES: Record<keyof SoundEffect, string> = {
   reset: 'リセット'
 };
 
-interface SoundFile {
-  name: string;
-  path: string;
-}
-
-interface CustomSoundSelectorProps {
-  onClose: () => void;
-}
-
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 export function CustomSoundSelector({ onClose }: CustomSoundSelectorProps) {
-  // 現在選択中の効果音タイプ
-  const [selectedEffectType, setSelectedEffectType] = useState<keyof SoundEffect>('placement');
-  
-  // 利用可能なサウンドファイルリスト
-  const [availableSounds, setAvailableSounds] = useState<SoundFile[]>([]);
-  
-  // 現在の効果音設定
-  const [currentSettings, setCurrentSettings] = useState<Record<keyof SoundEffect, string>>({
-    placement: '/sounds/place.wav',
-    rotation: '/sounds/rotate.wav',
-    win: '/sounds/win.mp3',
-    draw: '/sounds/draw.mp3',
-    reset: '/sounds/reset.wav'
-  });
-  
-  // サウンドの読み込み中フラグ
-  const [isLoading, setIsLoading] = useState(true);
-  
-  // エラーメッセージ
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  
-  // APIエラーのデバッグフラグ
-  const [apiDebugInfo, setApiDebugInfo] = useState<any>(null);
+  const [selectedType, setSelectedType] = useState<keyof SoundEffect>('placement');
+  const [currentSoundPath, setCurrentSoundPath] = useState<string>('読み込み中...');
 
-  // 利用可能なサウンドファイルを取得
   useEffect(() => {
-    async function fetchAvailableSounds() {
-      setIsLoading(true);
-      setErrorMessage(null);
+    const savedSettings = localStorage.getItem('customSoundSettings');
+    if (savedSettings) {
       try {
-        // APIエンドポイントからサウンドファイルリストを取得
-        const response = await fetch('/api/sounds');
-        
-        // レスポンスのデバッグ情報を保存
-        const responseText = await response.text();
-        let jsonData;
-        try {
-          jsonData = JSON.parse(responseText);
-          setApiDebugInfo(jsonData);
-        } catch (e) {
-          setApiDebugInfo({ error: 'JSONの解析に失敗', text: responseText });
-          throw new Error('JSONの解析に失敗しました: ' + responseText);
-        }
-        
-        if (response.ok) {
-          // 除外するファイルパターン（win, draw, resetと、サブディレクトリのファイル）
-          const excludePattern = /\/(default|nature|retro)\/|\/win\.mp3$|\/draw\.mp3$|\/reset\.mp3$|\/reset\.wav$/i;
-          
-          // サウンドファイルを整形
-          const formattedSounds = jsonData
-            .filter((path: string) => {
-              // フォルダ内のファイルとwin/draw/resetファイルを除外
-              return !excludePattern.test(path);
-            })
-            .map((path: string) => {
-              const fileName = path.split('/').pop() || path;
-              return {
-                name: getFileDisplayName(fileName),
-                path: `/${path}`
-              };
-            });
-          
-          console.log('選択可能な効果音:', formattedSounds);
-          setAvailableSounds(formattedSounds);
-        } else {
-          console.error('サウンドファイルの取得に失敗しました。APIレスポンスエラー:', response.status);
-          setErrorMessage(`APIエラー: ${response.status}`);
-          setAvailableSounds([]);
-        }
-      } catch (error) {
-        console.error('サウンドファイルの取得に失敗しました:', error);
-        setErrorMessage(`エラー: ${error instanceof Error ? error.message : '不明なエラー'}`);
-        setAvailableSounds([]);
-      } finally {
-        setIsLoading(false);
-      }
-    }
-    
-    fetchAvailableSounds();
-  }, []);
-  
-  // 設定を読み込み
-  useEffect(() => {
-    try {
-      const savedSettings = localStorage.getItem('customSoundSettings');
-      if (savedSettings) {
-        const parsedSettings = JSON.parse(savedSettings);
-        if (parsedSettings.effects) {
-          setCurrentSettings(prev => ({
-            ...prev,
-            ...parsedSettings.effects
-          }));
-        }
-      }
-    } catch (error) {
-      console.error('設定の読み込みに失敗:', error);
-    }
-  }, []);
-  
-  // ファイル名から表示名を生成
-  const getFileDisplayName = (filename: string): string => {
-    // 拡張子を除去
-    const nameWithoutExt = filename.replace(/\.(mp3|wav|ogg)$/, '');
-    return nameWithoutExt;
-  };
-
-  // 効果音を変更
-  const handleSoundChange = (effectType: keyof SoundEffect, soundPath: string) => {
-    // 固定の効果音タイプは変更しない
-    if (FIXED_SOUND_EFFECTS.includes(effectType)) return;
-    
-    // 設定を更新
-    setCurrentSettings(prev => ({
-      ...prev,
-      [effectType]: soundPath
-    }));
-    
-    // 実際に効果音を設定
-    setSoundEffect(effectType, soundPath);
-    
-    // 変更を通知
-    console.log(`効果音を変更しました: ${effectType} => ${soundPath}`);
-    // 任意：選択後のフィードバック
-    playSound(effectType);
-  };
-
-  // 効果音のプレビュー
-  const handlePreviewSound = (soundPath: string) => {
-    console.log('プレビューするサウンド:', soundPath);
-    
-    // Audio要素で再生を試みる
-    try {
-      const audio = new Audio(soundPath);
-      
-      audio.onerror = (e) => {
-        console.error(`Audio要素エラー: ${soundPath}`, e);
-        
-        // AudioContextでフォールバック再生を試みる
-        tryPlayWithAudioContext(soundPath);
-      };
-      
-      const playPromise = audio.play();
-      if (playPromise) {
-        playPromise.catch(error => {
-          console.error(`Audio要素再生失敗: ${soundPath}`, error);
-          tryPlayWithAudioContext(soundPath);
-        });
-      }
-    } catch (error) {
-      console.error(`Audio要素作成失敗: ${soundPath}`, error);
-      
-      // AudioContextでのフォールバック
-      tryPlayWithAudioContext(soundPath);
-    }
-  };
-  
-  // AudioContextを使った再生
-  const tryPlayWithAudioContext = (soundPath: string) => {
-    try {
-      const audioContext = new (window.AudioContext || (window as any).webkitAudioContext)();
-      
-      fetch(soundPath)
-        .then(response => {
-          if (!response.ok) {
-            throw new Error(`HTTP error! status: ${response.status}`);
-          }
-          return response.arrayBuffer();
-        })
-        .then(arrayBuffer => {
-          return new Promise<AudioBuffer>((resolve, reject) => {
-            audioContext.decodeAudioData(
-              arrayBuffer,
-              (decodedData) => resolve(decodedData),
-              (error) => reject(error)
-            );
-          });
-        })
-        .then(audioBuffer => {
-          const source = audioContext.createBufferSource();
-          source.buffer = audioBuffer;
-          source.connect(audioContext.destination);
-          source.start(0);
-        })
-        .catch(error => {
-          console.error('音声の再生に失敗しました:', error);
-          // 特定のエラーに基づいて、よりわかりやすいメッセージを表示
-          if (error.name === 'EncodingError' || error.message?.includes('decode')) {
-            alert('このファイル形式はサポートされていないか、ファイルが壊れています。別の音声ファイルを選択してください。');
-          } else if (error.message?.includes('HTTP')) {
-            alert('ファイルが見つかりません。他の音声ファイルを選択してください。');
+        const parsed: unknown = JSON.parse(savedSettings);
+        // データ構造の検証
+        if (
+          typeof parsed === 'object' &&
+          parsed !== null &&
+          'effects' in parsed &&
+          typeof (parsed as Record<string, unknown>).effects === 'object' &&
+          (parsed as Record<string, unknown>).effects !== null
+        ) {
+          const effects = (parsed as { effects: Record<string, unknown> }).effects;
+          const soundPath = effects[selectedType];
+          if (typeof soundPath === 'string' && soundPath.length > 0) {
+            setCurrentSoundPath(soundPath);
           } else {
-            alert('音声の再生中にエラーが発生しました。別の音声ファイルを試してください。');
+            setCurrentSoundPath('デフォルト');
           }
-        });
-    } catch (error) {
-      console.error('AudioContext の作成に失敗:', error);
-      alert('お使いのブラウザは音声の再生をサポートしていません。');
+        } else {
+          console.warn('Invalid sound settings format');
+          setCurrentSoundPath('デフォルト');
+        }
+      } catch (e) {
+        console.error('Failed to load sound settings:', e);
+        setCurrentSoundPath('デフォルト');
+      }
+    } else {
+      setCurrentSoundPath(selectedType === 'placement' ? '/sounds/place.wav' : '/sounds/rotate.wav');
+    }
+  }, [selectedType]);
+
+  const filteredSounds = availableSounds;
+
+  const handleSelectSound = (soundPath: string) => {
+    setSoundEffect(selectedType, soundPath);
+    setCurrentSoundPath(soundPath);
+    if (isSoundEnabled()) {
+      playSound(selectedType);
     }
   };
+
+  const handlePreviewCurrent = () => {
+    if (isSoundEnabled()) {
+      playSound(selectedType);
+    }
+  };
+
+  const handlePreviewOption = (soundPath: string) => {
+    if (isSoundEnabled()) {
+      try {
+        const audio = new Audio(soundPath);
+        audio.play().catch(e => console.error("Preview Error:", e));
+      } catch (e) {
+        console.error("Preview Error:", e);
+      }
+    }
+  };
+
+  const getSoundEffectName = (type: keyof SoundEffect) => SOUND_EFFECT_NAMES[type] || type;
 
   return (
-    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-      <div className="bg-white p-6 rounded-lg shadow-lg max-w-lg w-full max-h-[80vh] overflow-y-auto">
-        <h2 className="text-xl font-bold mb-4">効果音設定</h2>
-        
-        {/* 説明テキスト */}
-        <p className="text-sm text-gray-600 mb-4">
-          「駒を置く」と「回転」の効果音をカスタマイズできます。「勝利」「引き分け」「リセット」の効果音は変更できません。
-        </p>
-        
-        {/* 効果音タイプの選択 */}
-        <div className="mb-4">
-          <h3 className="font-semibold mb-2">効果音の種類を選択</h3>
-          <div className="grid grid-cols-3 gap-2 mb-4">
-            {/* 変更可能な効果音 */}
-            {EDITABLE_SOUND_EFFECTS.map(effectType => (
-              <button
-                key={effectType}
-                className={`p-2 rounded-md ${
-                  selectedEffectType === effectType 
-                    ? 'bg-blue-500 text-white' 
-                    : 'bg-gray-200 hover:bg-gray-300'
-                }`}
-                onClick={() => setSelectedEffectType(effectType)}
-              >
-                {SOUND_EFFECT_NAMES[effectType]}
-              </button>
-            ))}
-            
-            {/* 固定の効果音（無効） */}
-            {FIXED_SOUND_EFFECTS.map(effectType => (
-              <button
-                key={effectType}
-                className="p-2 rounded-md bg-gray-100 text-gray-400 cursor-not-allowed"
-                disabled
-              >
-                {SOUND_EFFECT_NAMES[effectType]}
-              </button>
-            ))}
-          </div>
-          
-          <div className="mb-2">
-            <span className="font-medium">現在選択中: </span>
-            <span>{SOUND_EFFECT_NAMES[selectedEffectType]}</span>
-          </div>
-          
-          <div className="flex justify-between items-center mb-4">
-            <span className="text-sm">
-              現在の設定: {currentSettings[selectedEffectType]?.split('/').pop() || '未設定'}
-            </span>
+    <div className="text-white">
+      <h3 className="text-lg font-bold mb-3 text-center text-blue-300">
+        効果音をカスタマイズ
+      </h3>
+      <p className="text-xs text-gray-400 mb-4 text-center">
+        「駒を置く」と「回転」の効果音をカスタマイズできます。「勝利」「引き分け」「リセット」の効果音は変更できません。
+      </p>
+
+      <div className="mb-4">
+        <h4 className="text-sm font-semibold mb-2 text-blue-200">
+          効果音の種類を選択
+        </h4>
+        <div className="grid grid-cols-3 gap-2">
+          {CUSTOMIZABLE_SOUNDS.map((type) => (
             <button
-              className="bg-blue-500 text-white px-3 py-1 rounded-md hover:bg-blue-600"
-              onClick={() => playSound(selectedEffectType)}
+              key={type}
+              className={cn(
+                'py-1.5 px-2 rounded-md transition-colors duration-200 text-xs',
+                selectedType === type
+                  ? 'bg-indigo-600 text-white shadow-md'
+                  : 'bg-gray-700 hover:bg-gray-600 text-gray-300'
+              )}
+              onClick={() => setSelectedType(type)}
             >
-              現在の設定をプレビュー
+              {getSoundEffectName(type)}
             </button>
-          </div>
+          ))}
+          {NON_CUSTOMIZABLE_SOUNDS.map((type) => (
+            <button
+              key={type}
+              disabled
+              className="py-1.5 px-2 rounded-md text-xs bg-gray-600 text-gray-400 cursor-not-allowed opacity-70"
+              title="この効果音は変更できません"
+            >
+              {getSoundEffectName(type)}
+            </button>
+          ))}
         </div>
-        
-        {/* 利用可能な効果音の一覧 */}
-        <div className="mb-4">
-          <h3 className="font-semibold mb-2">利用可能な効果音 ({availableSounds.length}個)</h3>
-          
-          {isLoading ? (
-            <div className="flex justify-center items-center h-20">
-              <p>読み込み中...</p>
-            </div>
-          ) : errorMessage ? (
-            <div className="flex flex-col justify-center items-center h-20 text-red-500">
-              <p>{errorMessage}</p>
-              <p className="text-xs mt-2">管理者に問い合わせてください</p>
-            </div>
-          ) : availableSounds.length === 0 ? (
-            <div className="flex justify-center items-center h-20 text-gray-500">
-              <p>利用可能な効果音はありません</p>
-            </div>
-          ) : (
-            <div className="max-h-60 overflow-y-auto border border-gray-300 rounded-md p-2">
-              {availableSounds.map((sound, index) => (
-                <div key={index} className="flex items-center justify-between py-2 border-b border-gray-200 last:border-b-0">
-                  <div>
-                    <span className="text-sm text-black font-medium">{sound.name}</span>
-                  </div>
-                  <div className="flex space-x-2">
-                    <button
-                      className="bg-gray-200 hover:bg-gray-300 px-2 py-1 rounded-md text-xs"
-                      onClick={() => handlePreviewSound(sound.path)}
-                    >
-                      試聴
-                    </button>
-                    <button
-                      className="bg-blue-500 hover:bg-blue-600 text-white px-2 py-1 rounded-md text-xs"
-                      onClick={() => handleSoundChange(selectedEffectType, sound.path)}
-                      disabled={FIXED_SOUND_EFFECTS.includes(selectedEffectType)}
-                    >
-                      選択
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-          
-          {/* APIデバッグ情報（開発環境のみ） */}
-          {process.env.NODE_ENV === 'development' && apiDebugInfo && (
-            <div className="mt-2 p-2 bg-gray-100 rounded text-xs">
-              <details>
-                <summary className="cursor-pointer">APIデバッグ情報</summary>
-                <pre className="mt-1 overflow-x-auto">
-                  {JSON.stringify(apiDebugInfo, null, 2)}
-                </pre>
-              </details>
-            </div>
-          )}
-        </div>
-        
-        {/* アクションボタン */}
-        <div className="flex justify-end space-x-3 mt-4">
+      </div>
+
+      <div className="mb-4 bg-gray-700/50 p-3 rounded-lg">
+        <p className="text-xs text-gray-400 mb-1">
+          現在選択中: <span className="font-semibold text-blue-300">{getSoundEffectName(selectedType)}</span>
+        </p>
+        <div className="flex items-center justify-between">
+          <span className="text-sm text-white truncate mr-2" title={currentSoundPath}>
+            現在の設定: {currentSoundPath.split('/').pop()}
+          </span>
           <button
-            className="bg-gray-300 hover:bg-gray-400 px-4 py-2 rounded-md"
-            onClick={onClose}
+            onClick={handlePreviewCurrent}
+            className="py-1 px-3 bg-blue-600 hover:bg-blue-500 rounded text-xs transition-colors duration-200 shadow"
           >
-            閉じる
+            現在の設定をプレビュー
           </button>
+        </div>
+      </div>
+
+      <div>
+        <h4 className="text-sm font-semibold mb-2 text-blue-200">
+          利用可能な効果音 ({filteredSounds.length}個)
+        </h4>
+        <div className="space-y-1 max-h-[35vh] overflow-y-auto pr-2 border border-gray-600 rounded-lg p-2 bg-gray-900/50">
+          {filteredSounds.map((sound) => (
+            <div
+              key={sound.path}
+              className={`flex items-center justify-between p-1.5 rounded-md transition-colors duration-150 ${
+                currentSoundPath === sound.path
+                  ? 'bg-indigo-700/50'
+                  : 'hover:bg-gray-700/70'
+              }`}
+            >
+              <span className="text-sm truncate mr-2" title={sound.path.split('/').pop()}>
+                {sound.name}
+              </span>
+              <div className="flex space-x-1.5">
+                <button
+                  onClick={() => handlePreviewOption(sound.path)}
+                  className="py-0.5 px-2 bg-gray-600 hover:bg-gray-500 rounded text-xs transition-colors duration-200"
+                >
+                  試聴
+                </button>
+                <button
+                  onClick={() => handleSelectSound(sound.path)}
+                  className="py-0.5 px-2 bg-blue-600 hover:bg-blue-500 rounded text-xs transition-colors duration-200 shadow"
+                >
+                  選択
+                </button>
+              </div>
+            </div>
+          ))}
+          {filteredSounds.length === 0 && (
+            <p className="text-center text-gray-500 py-4 text-sm">条件に合う効果音が見つかりません。</p>
+          )}
         </div>
       </div>
     </div>
   );
-} 
+}

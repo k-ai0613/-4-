@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import React from 'react';
+import { useState, useEffect } from 'react';
 import { BoardState, PlayerType, BlockPosition, RotationDirection, Move, Rotation } from '@/types';
 import { cn } from '@/lib/utils';
 import { findWinningLine } from '@/lib/game/core';
@@ -30,36 +31,13 @@ interface GameBoardProps {
   onPlaceDisc: (move: Move) => void;
   onRotateBlock?: (rotation: Rotation) => void;
   lastMove: { row: number; col: number; player: PlayerType } | null;
-  lastRotation: { blockIndex: BlockPosition; direction: RotationDirection } | null;
+  lastRotation: { blockIndex: BlockPosition; direction: RotationDirection; timestamp?: number } | null;
   isSpectator?: boolean;
   isWrongTurn?: boolean;
 }
 
-// 回転をスキップするボタン（手動回転モード用）
-interface SkipRotationButtonProps {
-  onClick: () => void;
-  disabled?: boolean;
-}
-
-function SkipRotationButton({ onClick, disabled = false }: SkipRotationButtonProps) {
-  return (
-    <button
-      className={`mt-2 py-2 px-4 rounded-md ${
-        disabled
-          ? 'bg-gray-400 cursor-not-allowed'
-          : 'bg-yellow-600 hover:bg-yellow-500 text-white'
-      }`}
-      onClick={onClick}
-      disabled={disabled}
-    >
-      回転をスキップ
-    </button>
-  );
-}
-
 export function GameBoard({
   board,
-  currentPlayer,
   isGameOver,
   blockRotations,
   maxRotations,
@@ -70,80 +48,59 @@ export function GameBoard({
   isSpectator = false,
   isWrongTurn = false,
 }: GameBoardProps) {
-  // 選択中のブロックインデックス
-  const [selectedBlockIndex, setSelectedBlockIndex] = useState<BlockPosition | null>(null);
-  
-  // アニメーション用の状態
-  const [rotatingCells, setRotatingCells] = useState<Array<{ row: number; col: number; delay: number }>>([]);
-  const [rotatedCells, setRotatedCells] = useState<Array<{ row: number; col: number }>>([]);
+  // アニメーション用の状態を復活 (Setで管理)
+  const [rotatingCells, setRotatingCells] = useState<Set<string>>(new Set());
   const [placedCells, setPlacedCells] = useState<Array<{ row: number; col: number }>>([]);
-  const [animationKey, setAnimationKey] = useState(0);
   const [winningLine, setWinningLine] = useState<Array<{ row: number; col: number }>>([]);
+  const [highlightedBlock, setHighlightedBlock] = useState<BlockPosition | null>(null);
   
-  // 駒の配置と回転をトラッキング
+  // 依存配列に使う値を復活
+  const lastRotationBlockIndex = lastRotation?.blockIndex;
+  const lastRotationDirection = lastRotation?.direction;
+  const lastRotationTimestamp = lastRotation?.timestamp;
+
+  // 駒の配置アニメーションの useEffect は残す
   useEffect(() => {
     if (lastMove) {
-      // 新しい駒が配置されたら、その位置をplacedCellsに追加
       setPlacedCells([{ row: lastMove.row, col: lastMove.col }]);
-      
-      // 1秒後にアニメーションをリセット
-      const timeoutId = setTimeout(() => {
-        setPlacedCells([]);
-      }, 1000);
-      
+      const timeoutId = setTimeout(() => setPlacedCells([]), 1000);
       return () => clearTimeout(timeoutId);
     }
   }, [lastMove]);
   
-  // 回転のアニメーション
+  // 回転アニメーション開始の useEffect を復活
   useEffect(() => {
-    if (lastRotation) {
-      const { blockIndex, direction } = lastRotation;
-      const { startRow, startCol } = getBlockCoordinates(blockIndex);
-      
-      // 回転するブロック内の4つのセルを計算し、アニメーション用の遅延を設定
-      const cells = [
-        { row: startRow, col: startCol, delay: 0 },
-        { row: startRow, col: startCol + 1, delay: 1 },
-        { row: startRow + 1, col: startCol + 1, delay: 2 },
-        { row: startRow + 1, col: startCol, delay: 3 }
-      ];
-      
-      if (direction === 'counter-clockwise') {
-        // 反時計回りの場合は遅延の順序を逆にする
-        cells[1].delay = 3;
-        cells[2].delay = 2;
-        cells[3].delay = 1;
+    if (lastRotationBlockIndex !== undefined && lastRotationDirection !== undefined) {
+      const { startRow, startCol } = getBlockCoordinates(lastRotationBlockIndex);
+      const cellsToRotate = new Set<string>();
+      for (let r = startRow; r < startRow + 2; r++) {
+        for (let c = startCol; c < startCol + 2; c++) {
+          cellsToRotate.add(`${r}-${c}`);
+        }
       }
-      
-      // アニメーション状態を更新
-      setRotatingCells(cells);
-      setAnimationKey(prev => prev + 1);
-      
-      // アニメーション完了後に状態をリセット
+      setRotatingCells(cellsToRotate); // 回転対象のセルをセット
+
+      // アニメーション時間後に rotatingCells から削除するためのタイマーを設定
+      const animationDuration = 1000; // globals.css の duration と合わせる
       const timeoutId = setTimeout(() => {
-        setRotatedCells(cells);
-        setRotatingCells([]);
-        
-        // さらに少し遅延を入れてから、回転済みフラグもリセット
-        setTimeout(() => {
-          setRotatedCells([]);
-        }, 500);
-      }, 1000);
-      
+        setRotatingCells(prev => {
+          const newSet = new Set(prev);
+          cellsToRotate.forEach(key => newSet.delete(key)); // 念のため今回追加したキーのみ削除
+          return newSet;
+        });
+      }, animationDuration);
+
+      // クリーンアップ関数
       return () => clearTimeout(timeoutId);
     }
-  }, [lastRotation]);
-  
-  // 勝利ライン検出
+  }, [lastRotationBlockIndex, lastRotationDirection, lastRotationTimestamp]);
+
+  // 勝利ライン検出 useEffect は残す
   useEffect(() => {
     if (isGameOver) {
       const winnerInfo = findWinningLine(board);
-      if (winnerInfo) {
-        setWinningLine(winnerInfo.line);
-      }
+      if (winnerInfo) setWinningLine(winnerInfo.line);
     } else {
-      // ゲームが続行中の場合は勝利ラインをクリア
       setWinningLine([]);
     }
   }, [isGameOver, board]);
@@ -197,154 +154,94 @@ export function GameBoard({
     return false;
   };
 
-  // セルが最後に回転されたブロックに含まれるかどうかを判定
-  const isCellInLastRotatedBlock = (row: number, col: number): boolean => {
-    if (!lastRotation) return false;
-    
-    const { startRow, startCol } = getBlockCoordinates(lastRotation.blockIndex);
-    return row >= startRow && row < startRow + 2 && col >= startCol && col < startCol + 2;
+  // isCellRotating を復活
+  const isCellRotating = (row: number, col: number): boolean => {
+    return rotatingCells.has(`${row}-${col}`);
   };
 
-  // セルが現在回転アニメーション中かどうかを判定し、遅延を取得
-  const getRotationAnimationDelay = (row: number, col: number): number | null => {
-    const cell = rotatingCells.find(c => c.row === row && c.col === col);
-    return cell ? cell.delay : null;
-  };
-  
-  // セルが回転済みかどうかを判定
-  const isCellRotated = (row: number, col: number): boolean => {
-    return rotatedCells.some(cell => cell.row === row && cell.col === col);
-  };
-
-  // セルに駒が置かれたばかりかどうかを判定
+  // isCellPlaced, getBlockForCell, isCellInWinningLine は残す
   const isCellPlaced = (row: number, col: number): boolean => {
     return placedCells.some(cell => cell.row === row && cell.col === col);
   };
-
-  // セルのブロックインデックスを取得
   const getBlockForCell = (row: number, col: number): BlockPosition => {
     return getBlockIndexFromPosition(row, col);
   };
-
-  // セルが勝利ラインに含まれるかどうかを判定
   const isCellInWinningLine = (row: number, col: number): boolean => {
     return winningLine.some(cell => cell.row === row && cell.col === col);
   };
 
   return (
     <div className="flex flex-col items-center gap-4">
-      {/* ゲームボード */}
-      <div className="grid grid-cols-4 gap-1 p-3 bg-gray-900 rounded-xl shadow-xl border border-gray-700" key={`board-${animationKey}`}>
-        {board.flatMap((row, rowIndex) => 
-          row.map((cell, colIndex) => {
-            const rotationDelay = getRotationAnimationDelay(rowIndex, colIndex);
-            const isRotating = rotationDelay !== null;
-            const isRotated = isCellRotated(rowIndex, colIndex);
-            const isPlaced = isCellPlaced(rowIndex, colIndex);
-            const isInWinningLine = isCellInWinningLine(rowIndex, colIndex);
-            const blockIndex = getBlockForCell(rowIndex, colIndex);
-            
-            return (
-              <div
-                key={`${rowIndex}-${colIndex}`}
-                className={cn(
-                  "w-16 h-16 flex items-center justify-center rounded-lg cursor-pointer transition-all duration-300 relative",
-                  `block-${blockIndex}`,
-                  isCellHighlighted(rowIndex, colIndex) && "ring-2 ring-yellow-400",
-                  isCellInLastRotatedBlock(rowIndex, colIndex) && !isRotating && "ring-2 ring-white/50 block-highlight",
-                  isRotating && "rotate-animation ring-2 ring-white brightness-125",
-                  isRotated && "rotated",
-                  isRotating && rotationDelay === 0 && "rotate-delay-0",
-                  isRotating && rotationDelay === 1 && "rotate-delay-1",
-                  isRotating && rotationDelay === 2 && "rotate-delay-2",
-                  isRotating && rotationDelay === 3 && "rotate-delay-3",
-                  (isSpectator || isWrongTurn) && "cursor-not-allowed opacity-90"
-                )}
-                onClick={() => handleCellClick(rowIndex, colIndex)}
-              >
-                {/* 残りの回転回数を表示するバッジ */}
-                {maxRotations !== Infinity && blockRotations && (
-                  <div className="absolute top-0 right-0 text-xs bg-gray-800 text-white rounded-full w-5 h-5 flex items-center justify-center">
-                    {Math.max(0, maxRotations - blockRotations[blockIndex])}
-                  </div>
-                )}
-                
-                {cell !== null && (
-                  <div
-                    className={cn(
-                      "w-12 h-12 rounded-full transition-all flex items-center justify-center",
-                      cell === 'black' ? "bg-gradient-to-br from-gray-900 to-black text-white shadow-lg" : "bg-gradient-to-br from-gray-50 to-white text-black shadow-lg",
-                      isPlaced && "scale-in-center bounce-disc font-bold ring-4 ring-yellow-300",
-                      isInWinningLine && "winning-disc animate-pulse ring-4",
-                      isInWinningLine && cell === 'black' ? "ring-yellow-300" : "ring-yellow-500"
-                    )}
-                  >
-                    {/* 駒に小さなマークを付ける */}
-                    <span className="text-xs">{cell === 'black' ? '●' : '○'}</span>
-                  </div>
-                )}
-              </div>
-            );
-          })
-        )}
+      {/* 説明メッセージ */}
+      <div className="mb-2">
+        <span className="text-sm text-blue-300 bg-gray-800/70 px-3 py-1 rounded-full shadow">
+          色の2×2ブロックが時計回りに回転します
+        </span>
       </div>
-      
-      {/* 回転コントロール - オンラインモードで自分の手番のみ表示 */}
-      {onRotateBlock && !isGameOver && !isSpectator && !isWrongTurn && (
-        <div className="grid grid-cols-2 gap-3 mt-2">
-          {[0, 1, 2, 3].map((blockIndex) => (
-            <div key={`block-control-${blockIndex}`} className="flex flex-col items-center bg-gray-800/50 p-3 rounded-lg border border-gray-700">
-              <span className="text-sm text-gray-300 mb-1">ブロック{blockIndex + 1}</span>
-              <div className="flex space-x-2">
-                <button
-                  className={`px-3 py-1 rounded ${
-                    blockRotations[blockIndex as BlockPosition] >= maxRotations
-                      ? 'bg-gray-600 cursor-not-allowed'
-                      : 'bg-green-600 hover:bg-green-500'
-                  }`}
-                  onClick={() => handleBlockRotation(blockIndex as BlockPosition, 'clockwise')}
-                  disabled={blockRotations[blockIndex as BlockPosition] >= maxRotations}
-                  title="時計回り"
+      {/* 盤面+回転ボタンをrelativeでラップ */}
+      <div className="relative w-fit">
+        {/* ゲームボード */}
+        <div className="grid grid-cols-4 gap-1 p-3 bg-gray-900 rounded-xl shadow-xl border border-gray-700">
+          {board.flatMap((row, rowIndex) =>
+            row.map((cell, colIndex) => {
+              const isRotating = isCellRotating(rowIndex, colIndex);
+              const isPlaced = isCellPlaced(rowIndex, colIndex);
+              const isInWinningLine = isCellInWinningLine(rowIndex, colIndex);
+              const blockIndex = getBlockForCell(rowIndex, colIndex);
+              const isBlockHighlighted = highlightedBlock === blockIndex;
+              return (
+                <div
+                  key={`${rowIndex}-${colIndex}`}
+                  className={cn(
+                    'w-16 h-16 flex items-center justify-center rounded-lg relative',
+                    'bg-gradient-to-br',
+                    BLOCK_COLORS[blockIndex as keyof typeof BLOCK_COLORS],
+                    BLOCK_BORDERS[blockIndex as keyof typeof BLOCK_BORDERS],
+                    isRotating && 'animate-simple-rotate',
+                    isPlaced && 'animate-bounce-in',
+                    isInWinningLine && 'ring-4 ring-offset-2 ring-offset-gray-900 ring-yellow-400 animate-pulse',
+                    isBlockHighlighted && 'ring-4 ring-blue-400 ring-offset-2',
+                    !isGameOver && cell === null && !isSpectator && !isWrongTurn && 'hover:brightness-125 cursor-pointer'
+                  )}
+                  onClick={() => handleCellClick(rowIndex, colIndex)}
                 >
-                  ↻
-                </button>
-                <button
-                  className={`px-3 py-1 rounded ${
-                    blockRotations[blockIndex as BlockPosition] >= maxRotations
-                      ? 'bg-gray-600 cursor-not-allowed'
-                      : 'bg-green-600 hover:bg-green-500'
-                  }`}
-                  onClick={() => handleBlockRotation(blockIndex as BlockPosition, 'counter-clockwise')}
-                  disabled={blockRotations[blockIndex as BlockPosition] >= maxRotations}
-                  title="反時計回り"
-                >
-                  ↺
-                </button>
-              </div>
-            </div>
-          ))}
+                  {cell && (
+                    <div
+                      className={cn(
+                        'w-12 h-12 rounded-full shadow-inner transition-all duration-300',
+                        cell === 'black' ? 'bg-gray-800' : 'bg-white',
+                        isCellHighlighted(rowIndex, colIndex) && 'ring-4 ring-yellow-400 scale-105',
+                      )}
+                    />
+                  )}
+                </div>
+              );
+            })
+          )}
         </div>
-      )}
-      
-      {/* ブロック説明 */}
-      <div className="grid grid-cols-2 gap-2 mt-4 bg-gray-800/70 p-4 rounded-lg border border-gray-700">
-        <h3 className="col-span-2 text-center font-bold text-blue-300 mb-2">回転するブロック</h3>
-        <div className="flex items-center space-x-2">
-          <div className="w-6 h-6 rounded-sm block-0 block-highlight"></div>
-          <span className="text-sm text-white">ブロック1</span>
-        </div>
-        <div className="flex items-center space-x-2">
-          <div className="w-6 h-6 rounded-sm block-1 block-highlight"></div>
-          <span className="text-sm text-white">ブロック2</span>
-        </div>
-        <div className="flex items-center space-x-2">
-          <div className="w-6 h-6 rounded-sm block-2 block-highlight"></div>
-          <span className="text-sm text-white">ブロック3</span>
-        </div>
-        <div className="flex items-center space-x-2">
-          <div className="w-6 h-6 rounded-sm block-3 block-highlight"></div>
-          <span className="text-sm text-white">ブロック4</span>
-        </div>
+        {/* 四隅に回転ボタンを絶対配置 */}
+        {onRotateBlock && !isGameOver && !isSpectator && !isWrongTurn && [0, 1, 2, 3].map((blockIndex) => (
+          <button
+            key={blockIndex}
+            className={cn(
+              'absolute z-10 p-2 rounded-full bg-blue-700/80 hover:bg-blue-500 text-white shadow-lg',
+              blockIndex === 0 && 'top-0 left-0 -translate-x-1/2 -translate-y-1/2',
+              blockIndex === 1 && 'top-0 right-0 translate-x-1/2 -translate-y-1/2',
+              blockIndex === 2 && 'bottom-0 left-0 -translate-x-1/2 translate-y-1/2',
+              blockIndex === 3 && 'bottom-0 right-0 translate-x-1/2 translate-y-1/2',
+              blockRotations[blockIndex as BlockPosition] >= maxRotations && 'bg-gray-600 cursor-not-allowed'
+            )}
+            onClick={() => handleBlockRotation(blockIndex as BlockPosition, 'clockwise')}
+            onMouseEnter={() => setHighlightedBlock(blockIndex as BlockPosition)}
+            onMouseLeave={() => setHighlightedBlock(null)}
+            onTouchStart={() => setHighlightedBlock(blockIndex as BlockPosition)}
+            onTouchEnd={() => setHighlightedBlock(null)}
+            disabled={blockRotations[blockIndex as BlockPosition] >= maxRotations}
+            aria-label={`ブロック${blockIndex + 1}を回転`}
+          >
+            ↻{blockIndex + 1}
+          </button>
+        ))}
       </div>
       
       {/* オンラインモードでスペクテーターや自分の手番でない場合のオーバーレイ */}

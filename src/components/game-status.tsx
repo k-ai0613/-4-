@@ -13,13 +13,12 @@ export interface GameStatusProps {
   onReset?: () => void;
 }
 
-export function GameStatus({ 
-  currentPlayer, 
-  winner, 
+export function GameStatus({
+  currentPlayer,
+  winner,
   isGameOver = false,
   gameMode = 'pvp',
-  isWaiting = false,
-  onReset
+  isWaiting = false
 }: GameStatusProps) {
   // 勝者のテキストを取得
   const getWinnerText = () => {
@@ -35,14 +34,7 @@ export function GameStatus({
   
   // 現在のプレイヤーテキストを取得
   const getCurrentPlayerText = () => {
-    if (gameMode === 'pvp') {
-      return `${currentPlayer === 'black' ? '黒' : '白'}の番です`;
-    } else if (gameMode === 'pve') {
-      return currentPlayer === 'black' ? 'あなたの番です' : 'AIの思考中...';
-    } else if (gameMode === 'online') {
-      return `${currentPlayer === 'black' ? '黒' : '白'}の番です`;
-    }
-    return '';
+    return `${currentPlayer === 'black' ? '黒' : '白'}の番です`;
   };
   
   // プレイヤーの色に基づいたスタイルを取得
@@ -117,7 +109,7 @@ export function GameStatus({
             )}
           </div>
           
-          {gameMode === 'pvp' && (
+          {gameMode !== 'ai' && (
             <p className="text-gray-400 mt-3 bg-gray-800/50 p-2 rounded-lg text-sm">
               交互に駒を配置し、4つ並べると勝利です
             </p>

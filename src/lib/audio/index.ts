@@ -51,29 +51,63 @@ class SoundPlayer {
     }
   }
   
+  // ローカルストレージのデータが有効な形式かどうかを検証
+  private isValidSoundSettings(data: unknown): data is { effects: Partial<SoundEffect> } {
+    if (typeof data !== 'object' || data === null) {
+      return false;
+    }
+    const obj = data as Record<string, unknown>;
+    if (typeof obj.effects !== 'object' || obj.effects === null) {
+      return false;
+    }
+    const effects = obj.effects as Record<string, unknown>;
+    // placement と rotation が存在する場合は文字列であることを確認
+    if (effects.placement !== undefined && typeof effects.placement !== 'string') {
+      return false;
+    }
+    if (effects.rotation !== undefined && typeof effects.rotation !== 'string') {
+      return false;
+    }
+    return true;
+  }
+
   // ローカルストレージからカスタムサウンド設定を読み込む
   private loadCustomSoundSettings(): void {
     try {
       const savedSettings = localStorage.getItem('customSoundSettings');
       if (savedSettings) {
-        const parsedSettings = JSON.parse(savedSettings);
-        
+        const parsedSettings: unknown = JSON.parse(savedSettings);
+
+        // データの検証
+        if (!this.isValidSoundSettings(parsedSettings)) {
+          console.warn('カスタムサウンド設定の形式が不正です。デフォルト設定を使用します。');
+          localStorage.removeItem('customSoundSettings');
+          return;
+        }
+
         // 固定サウンドは上書きされないようにする
         this.currentTheme = {
           name: 'custom',
           effects: {
+            ...DEFAULT_SOUND_THEME.effects,
             ...parsedSettings.effects,
             win: FIXED_SOUNDS.win[0],
             draw: FIXED_SOUNDS.draw[0],
             reset: FIXED_SOUNDS.reset[0]
           }
         };
-        
+
         // SOUND_THEMESも更新（参照用）
         SOUND_THEMES[0] = this.currentTheme;
       }
     } catch (error) {
       console.error('カスタムサウンド設定の読み込みに失敗しました:', error);
+      // 不正なデータの場合はクリア
+      try {
+        localStorage.removeItem('customSoundSettings');
+      } catch {
+        // localStorage操作のエラーは無視
+      }
     }
   }
   
@@ -268,7 +302,7 @@ class SoundPlayer {
       }
       
       // AudioBufferを取得
-      let audioBuffer = await this.loadSound(soundUrl);
+      const audioBuffer = await this.loadSound(soundUrl);
       
       // 取得できなかった場合はフォールバック
       if (!audioBuffer) {
@@ -340,4 +374,6 @@ export function isSoundEnabled(): boolean {
 // AudioContextを再開する公開関数
 export function resumeAudioContext(): void {
   soundPlayer.resumeAudioContext();
-} 
+}
+
+ 

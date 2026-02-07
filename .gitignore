@@ -39,3 +39,14 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+.vercel
+.env*.local
+
+# IDE
+.idea/
+
+# Capacitor Android build cache
+android/.gradle/
+android/app/build/
+android/.idea/

@@ -289,3 +289,47 @@ body {
     background-position: 0% 50%;
   }
 }
+
+@layer utilities {
+  /* 配置アニメーション */
+  @keyframes bounce-in {
+    0% {
+      transform: scale(0.5);
+      opacity: 0;
+    }
+    60% {
+      transform: scale(1.1);
+      opacity: 1;
+    }
+    100% {
+      transform: scale(1);
+    }
+  }
+
+  .animate-bounce-in {
+    animation: bounce-in 1s ease-out;
+  }
+
+  /* カスタム回転クラス */
+  .rotate-0 { transform: rotate(0deg); }
+  .rotate-90 { transform: rotate(90deg); }
+  .rotate-180 { transform: rotate(180deg); }
+  .rotate-270 { transform: rotate(270deg); }
+  /* 必要に応じて他の角度も追加 (例: 負の角度や360度以上) */
+  .rotate--90 { transform: rotate(-90deg); }
+  .rotate--180 { transform: rotate(-180deg); }
+  .rotate--270 { transform: rotate(-270deg); }
+  .rotate-360 { transform: rotate(360deg); }
+
+  /* シンプルな回転アニメーションを適用するクラス */
+  .animate-simple-rotate {
+    animation: simple-rotate 1s ease-out forwards;
+  }
+}
+
+/* シンプルな回転アニメーション */
+@keyframes simple-rotate {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(90deg); } 
+  /* 角度はここで固定。必要なら counter-clockwise 用も定義 */
+}

@@ -1,29 +1,26 @@
 import { create } from 'zustand';
-import { 
-  GameState, 
-  GameSettings, 
-  Move, 
-  PlayerType, 
-  Rotation,
-  GameMode,
+import {
+  GameState,
+  GameSettings,
+  Move,
+  PlayerType,
   AIDifficulty,
   BlockPosition,
-  RotationDirection
+  BoardState
 } from '@/types';
-import { 
-  initializeBoard, 
-  placeDisc, 
-  rotateBlock, 
+import {
+  initializeBoard,
+  placeDisc,
+  rotateBlock,
   checkWinner,
-  getRandomRotation,
   getBlockIndexFromPosition
 } from './core';
-import { getAIMove } from '@/lib/ai';
+import { getAIMove, evaluateBoardAdvanced } from '@/lib/ai';
 import { playSound } from '@/lib/audio';
 
 // ゲームの初期設定
 const DEFAULT_SETTINGS: GameSettings = {
-  gameMode: 'pvp',
+  gameMode: 'ai',
   aiDifficulty: 'medium',
   soundEnabled: true
 };
@@ -63,36 +60,15 @@ interface GameStore extends GameState {
   
   // AIの手番を実行
   playAITurn: () => void;
+  
+  gameHistory: Array<{
+    board: BoardState
+    player: PlayerType
+    move: Move
+    bestMove: Move | null
+    evalScore: number
+  }>
 }
-
-// マス目が全て埋まっているかチェックする関数
-const isBoardFull = (board: (PlayerType | null)[][]) => {
-  // 一番上の行で空きマスがあるかチェック
-  return !board[0].some(cell => cell === null);
-};
-
-// ブロックが全て埋まっているかチェックする関数
-const isBlockFull = (board: (PlayerType | null)[][], blockIndex: BlockPosition): boolean => {
-  const { startRow, startCol } = (() => {
-    switch (blockIndex) {
-      case 0: return { startRow: 0, startCol: 0 };
-      case 1: return { startRow: 0, startCol: 2 };
-      case 2: return { startRow: 2, startCol: 0 };
-      case 3: return { startRow: 2, startCol: 2 };
-    }
-  })();
-  
-  // 2x2ブロック内のすべてのセルが埋まっているかチェック
-  for (let row = startRow; row < startRow + 2; row++) {
-    for (let col = startCol; col < startCol + 2; col++) {
-      if (board[row][col] === null) {
-        return false; // 空のセルがあればブロックは埋まっていない
-      }
-    }
-  }
-  
-  return true; // すべてのセルが埋まっている
-};
 
 // ゲーム状態チェックとプレイヤー切り替え共通関数
 const checkGameStateAndSwitchPlayer = (
@@ -110,32 +86,21 @@ const checkGameStateAndSwitchPlayer = (
       if (winner === 'draw') {
         playSound('draw');
       } else {
-        // 勝利音を再生し、少し遅延させてリセット音を鳴らす
         playSound('win');
       }
     }
     
-    // 勝者を設定
-    set({ winner, isGameOver: true });
+    // 勝者を設定し、ゲーム終了フラグを立て、処理中フラグを解除
+    set({ winner, isGameOver: true, isProcessingMove: false });
     return true; // ゲーム終了
   }
-  
-  // 引き分けをチェック
-  if (isBoardFull(currentState.board)) {
-    if (currentState.settings.soundEnabled) {
-      playSound('draw');
-    }
-    
-    set({ isGameOver: true, winner: null });
-    return true; // ゲーム終了（引き分け）
-  }
-  
+
   // 次のプレイヤーに交代
   const nextPlayer = currentState.currentPlayer === 'black' ? 'white' : 'black';
   set({ currentPlayer: nextPlayer });
   
   // PvEモードで、次がAIの手番の場合
-  if (currentState.settings.gameMode === 'pve' && nextPlayer === 'white') {
+  if (currentState.settings.gameMode === 'ai' && nextPlayer === 'white') {
     setTimeout(() => {
       const gameStore = get() as GameStore;
       gameStore.playAITurn();
@@ -148,6 +113,7 @@ const checkGameStateAndSwitchPlayer = (
 // ゲームストアの作成
 export const useGameStore = create<GameStore>((set, get) => ({
   ...initialGameState,
+  gameHistory: [],
   
   // ゲームの設定を更新
   updateSettings: (newSettings) => {
@@ -163,9 +129,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     }));
     
     // ゲームモードが変更された場合、ゲームをリセット
-    // PvPからPvEまたはPvEからPvPに変更された場合
-    if ((currentGameMode === 'pvp' && newSettings.gameMode === 'pve') ||
-        (currentGameMode === 'pve' && newSettings.gameMode === 'pvp')) {
+    if (newSettings.gameMode && currentGameMode !== newSettings.gameMode) {
       // リセット処理を遅延実行（設定変更が先に適用されるようにするため）
       setTimeout(() => {
         get().resetGame();
@@ -194,223 +158,211 @@ export const useGameStore = create<GameStore>((set, get) => ({
       playSound('placement');
     }
     
-    // 状態を更新
-    set((state) => ({
+    // --- 戦略分析用: 最善手・評価値を記録 ---
+    const aiBestMove = getAIMove(state.board, state.settings.aiDifficulty, state.currentPlayer);
+    const evalScore = typeof aiBestMove === 'object' && aiBestMove ?
+      (typeof aiBestMove.row === 'number' && typeof aiBestMove.col === 'number'
+        ? evaluateBoardAdvanced(
+            placeDisc(state.board, aiBestMove, state.currentPlayer),
+            state.currentPlayer
+          ) : 0) : 0;
+    set((currentState) => ({
       board: newBoard,
-      lastMove: { ...move, player: state.currentPlayer },
+      lastMove: { ...move, player: currentState.currentPlayer },
+      gameHistory: [
+        ...currentState.gameHistory,
+        {
+          board: state.board,
+          player: state.currentPlayer,
+          move,
+          bestMove: aiBestMove,
+          evalScore
+        }
+      ]
     }));
     
     // 駒を置いた後の処理（自動回転）
     setTimeout(() => {
-      const currentState = get();
+      const currentStateAfterPlace = get();
       
       // 駒を置いた位置からブロックインデックスを特定
       const blockIndex = getBlockIndexFromPosition(move.row, move.col);
       
-      // サウンド再生
-      if (currentState.settings.soundEnabled) {
+      // サウンド再生 (回転音)
+      if (currentStateAfterPlace.settings.soundEnabled) {
         playSound('rotation');
       }
       
       // 状態を更新（時計回りに回転）
-      set((state) => ({
-        board: rotateBlock(state.board, blockIndex, 'clockwise'),
+      const rotatedBoard = rotateBlock(currentStateAfterPlace.board, blockIndex, 'clockwise');
+      const currentRotations = currentStateAfterPlace.blockRotations;
+      const directionMultiplier = 1; // clockwise
+      const newRotationCount = (currentRotations[blockIndex as BlockPosition] || 0) + directionMultiplier;
+      
+      set({
+        board: rotatedBoard,
         blockRotations: {
-          ...state.blockRotations,
-          [blockIndex]: state.blockRotations[blockIndex] + 1
+          ...currentRotations,
+          [blockIndex]: newRotationCount
         },
         lastRotation: {
           blockIndex,
-          direction: 'clockwise'
+          direction: 'clockwise',
+          timestamp: Date.now()
         }
-      }));
+      });
       
       // 勝敗の確認と次のプレイヤー交代の処理は回転後に行う
-      const updatedState = get();
-      const winner = checkWinner(updatedState.board);
+      const isGameOverAfterRotation = checkGameStateAndSwitchPlayer(get, set);
       
-      if (winner) {
-        // サウンド再生
-        if (updatedState.settings.soundEnabled) {
-          if (winner === 'draw') {
-            playSound('draw');
-          } else {
-            // 勝利音を鳴らす
-            playSound('win');
-            
-            // 勝利の演出を少し見せるため、UIの更新を少し遅らせる
-            setTimeout(() => {
-              set({ winner, isGameOver: true, isProcessingMove: false });
-            }, 500);
-            return;
-          }
-        }
-        
-        // 引き分けの場合はすぐに状態を更新
-        if (winner === 'draw') {
-          set({ winner, isGameOver: true, isProcessingMove: false });
-          return;
-        }
-      } else {
-        // 次のプレイヤーに交代し、処理完了フラグを下げる
-        const nextPlayer = updatedState.currentPlayer === 'black' ? 'white' : 'black';
-        set({ currentPlayer: nextPlayer, isProcessingMove: false });
-        
-        // PvEモードで、次がAIの手番の場合
-        if (updatedState.settings.gameMode === 'pve' && nextPlayer === 'white') {
-          setTimeout(() => {
-            get().playAITurn();
-          }, 500); // 少し遅延させてAIの動きを見せる
-        }
+      // ゲームが終了していなければ処理中フラグを解除
+      // AIターンは checkGameStateAndSwitchPlayer 内で必要に応じて呼び出される
+      if (!isGameOverAfterRotation) {
+          set({ isProcessingMove: false });
       }
-    }, 1500); // 駒配置アニメーション（1000ms）+ 余裕（500ms）
+      // ゲーム終了時は isProcessingMove は true のまま or checkGameStateAndSwitchPlayer で false にされる
+      
+    // 遅延時間を配置アニメーション (1s) + 少しのマージン (100ms) に設定
+    }, 1100); 
   },
   
-  // 手番をスキップ（回転のみを行う場合に使用）
+  // 手番をスキップ（回転のみを行う場合）
   skipTurn: () => {
     const state = get();
-    
-    // 処理中または終了している場合は何もしない
-    if (state.isProcessingMove || state.isGameOver) return;
+    if (state.isGameOver || state.isProcessingMove) return;
     
     // 処理開始のフラグを立てる
     set({ isProcessingMove: true });
     
-    const nextPlayer = state.currentPlayer === 'black' ? 'white' : 'black';
-    set({ currentPlayer: nextPlayer, isProcessingMove: false });
+    // ここでは何もしない（プレイヤーが回転を選択するのを待つ）
+    // 実際には回転アクションで次の処理が行われる
     
-    // PvEモードで、次がAIの手番の場合
-    if (state.settings.gameMode === 'pve' && nextPlayer === 'white') {
-      setTimeout(() => {
-        get().playAITurn();
-      }, 500);
-    }
+    // 仮にすぐに次のプレイヤーに交代する場合
+    checkGameStateAndSwitchPlayer(get, set);
+    set({ isProcessingMove: false });
   },
   
   // ゲームをリセット
   resetGame: () => {
-    // サウンド再生
     if (get().settings.soundEnabled) {
       playSound('reset');
     }
-    
-    // 設定以外の状態をリセット
-    const currentSettings = get().settings;
+    // initialGameState を使って全てのリセット対象 state を確実に初期化
     set({
-      ...initialGameState,
-      settings: currentSettings
+      board: initializeBoard(), // 新しいボードを生成
+      currentPlayer: 'black',
+      winner: null,
+      blockRotations: { 0: 0, 1: 0, 2: 0, 3: 0 }, // 回転回数もリセット
+      lastMove: null,
+      lastRotation: null,
+      isGameOver: false,      // ゲームオーバーフラグを解除
+      isProcessingMove: false, // 処理中フラグも解除
+      settings: get().settings, // 設定は維持
+      gameHistory: [] // 履歴もリセット
     });
   },
   
   // AIの手番を実行
   playAITurn: () => {
     const state = get();
-    
-    // ゲームが終了している場合または処理中の場合は何もしない
-    if (state.isGameOver || state.isProcessingMove) return;
-    
-    // PvEモードでない、またはAIの手番でない場合は何もしない
-    if (state.settings.gameMode !== 'pve' || state.currentPlayer !== 'white') return;
-    
-    // 処理開始のフラグを立てる
+    if (state.isGameOver || state.currentPlayer !== 'white' || state.isProcessingMove) return;
+
     set({ isProcessingMove: true });
-    
-    // 最強モード用にゲーム状態を共有（window経由）
-    if (typeof window !== 'undefined') {
-      window.__GAME_STATE__ = {
-        board: state.board,
-        blockRotations: state.blockRotations,
-        maxRotations: state.maxRotations,
-        currentPlayer: state.currentPlayer
-      };
-    }
-    
-    // AIの手を取得
-    const aiMove = getAIMove(state.board, state.settings.aiDifficulty, 'white');
-    
-    // 有効な手がない場合は処理を終了
-    if (!aiMove) {
-      set({ isProcessingMove: false });
-      return;
-    }
-    
-    // AIが駒を配置
-    const newBoard = placeDisc(state.board, aiMove, 'white');
-    
-    // サウンド再生
-    if (state.settings.soundEnabled) {
-      playSound('placement');
-    }
-    
-    // 状態を更新
-    set((state) => ({
-      board: newBoard,
-      lastMove: { ...aiMove, player: 'white' },
-    }));
-    
-    // 駒を置いた後の処理（自動回転）
-    setTimeout(() => {
-      const currentState = get();
-      
-      // 駒を置いた位置からブロックインデックスを特定
-      const blockIndex = getBlockIndexFromPosition(aiMove.row, aiMove.col);
-      
-      // サウンド再生
-      if (currentState.settings.soundEnabled) {
-        playSound('rotation');
+
+    setTimeout(async () => {
+      const difficultySetting = state.settings.aiDifficulty;
+      let aiMove: Move | null = null;
+
+      const validDifficulties: AIDifficulty[] = ['easy', 'medium', 'hard', 'expert', 'master'];
+      if (validDifficulties.includes(difficultySetting as AIDifficulty)) {
+        aiMove = await getAIMove(state.board, difficultySetting as AIDifficulty);
+      } else {
+        console.warn(`AI move skipped: Unsupported difficulty setting '${difficultySetting}'`);
       }
-      
-      // 状態を更新（時計回りに回転）
-      set((state) => ({
-        board: rotateBlock(state.board, blockIndex, 'clockwise'),
-        blockRotations: {
-          ...state.blockRotations,
-          [blockIndex]: state.blockRotations[blockIndex] + 1
-        },
-        lastRotation: {
-          blockIndex,
-          direction: 'clockwise'
-        }
-      }));
-      
-      // 勝敗の確認と次のプレイヤー交代の処理は回転後に行う
-      const updatedState = get();
-      const winner = checkWinner(updatedState.board);
-      
-      if (winner) {
-        // サウンド再生
-        if (updatedState.settings.soundEnabled) {
-          if (winner === 'draw') {
-            playSound('draw');
-          } else {
-            // 勝利音を鳴らす
-            playSound('win');
-            
-            // 勝利の演出を少し見せるため、UIの更新を少し遅らせる
+
+      if (aiMove) {
+        const newBoardAfterAIPlace = placeDisc(state.board, aiMove, 'white');
+        if (newBoardAfterAIPlace !== state.board) {
+
+            if (state.settings.soundEnabled) playSound('placement');
+
+            // --- 戦略分析用: 最善手・評価値を記録 ---
+            const aiBestMove = getAIMove(state.board, difficultySetting as AIDifficulty, 'white');
+            const evalScore = typeof aiBestMove === 'object' && aiBestMove ?
+              (typeof aiBestMove.row === 'number' && typeof aiBestMove.col === 'number'
+                ? evaluateBoardAdvanced(
+                    placeDisc(state.board, aiBestMove, 'white'),
+                    'white'
+                  ) : 0) : 0;
+            set((currentState) => ({
+              board: newBoardAfterAIPlace,
+              lastMove: { ...aiMove, player: 'white' },
+              gameHistory: [
+                ...currentState.gameHistory,
+                {
+                  board: state.board,
+                  player: 'white',
+                  move: aiMove,
+                  bestMove: aiBestMove,
+                  evalScore
+                }
+              ]
+            }));
+
             setTimeout(() => {
-              set({ winner, isGameOver: true, isProcessingMove: false });
-            }, 500);
-            return;
-          }
-        }
-        
-        // 引き分けの場合はすぐに状態を更新
-        if (winner === 'draw') {
-          set({ winner, isGameOver: true, isProcessingMove: false });
-          return;
+              const currentStateAfterAIPlace = get();
+              const aiBlockIndex = getBlockIndexFromPosition(aiMove.row, aiMove.col);
+
+              if (currentStateAfterAIPlace.settings.soundEnabled) playSound('rotation');
+
+              const rotatedBoardAfterAI = rotateBlock(currentStateAfterAIPlace.board, aiBlockIndex, 'clockwise');
+              const currentRotations = currentStateAfterAIPlace.blockRotations;
+              const directionMultiplier = 1;
+              const newRotationCount = (currentRotations[aiBlockIndex] || 0) + directionMultiplier;
+
+              set({
+                  board: rotatedBoardAfterAI,
+                  blockRotations: {
+                      ...currentRotations,
+                      [aiBlockIndex]: newRotationCount
+                  },
+                  lastRotation: {
+                      blockIndex: aiBlockIndex,
+                      direction: 'clockwise',
+                      timestamp: Date.now()
+                  }
+              });
+
+              const isGameOverAfterAI = checkGameStateAndSwitchPlayer(get, set);
+              if (!isGameOverAfterAI) {
+                  set({ isProcessingMove: false });
+              }
+            }, 1100);
+
+        } else {
+           console.error("AI generated an invalid move:", aiMove);
+           set({ isProcessingMove: false });
         }
       } else {
-        // 次のプレイヤーに交代し、処理完了フラグを下げる
-        const nextPlayer = updatedState.currentPlayer === 'black' ? 'white' : 'black';
-        set({ currentPlayer: nextPlayer, isProcessingMove: false });
-        
-        // PvEモードで、次がAIの手番の場合
-        if (updatedState.settings.gameMode === 'pve' && nextPlayer === 'white') {
-          setTimeout(() => {
-            get().playAITurn();
-          }, 500); // 少し遅延させてAIの動きを見せる
+        if (validDifficulties.includes(difficultySetting as AIDifficulty)) {
+          console.warn(`AI (${difficultySetting}) could not find a move.`);
         }
+        set({ currentPlayer: 'black', isProcessingMove: false });
       }
-    }, 1500); // 駒配置アニメーション（1000ms）+ 余裕（500ms）
+    }, 500);
   }
-})); 
+}));
+
+// useGameStore から特定の値を選択するセレクター (オプション)
+export const useBoard = () => useGameStore((state) => state.board);
+export const useCurrentPlayer = () => useGameStore((state) => state.currentPlayer);
+export const useWinner = () => useGameStore((state) => state.winner);
+export const useIsGameOver = () => useGameStore((state) => state.isGameOver);
+export const useGameSettings = () => useGameStore((state) => state.settings);
+export const useBlockRotations = () => useGameStore((state) => state.blockRotations);
+export const useIsProcessingMove = () => useGameStore((state) => state.isProcessingMove);
+
+// 特定のアクションを直接取得するフック (オプション)
+export const useResetGame = () => useGameStore((state) => state.resetGame);
+export const usePlaceDisc = () => useGameStore((state) => state.placeDisc);
+export const useUpdateSettings = () => useGameStore((state) => state.updateSettings); 

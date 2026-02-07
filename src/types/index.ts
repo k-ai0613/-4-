@@ -4,9 +4,15 @@ export type BoardState = CellState[][];
 export type BlockPosition = 0 | 1 | 2 | 3;
 export type RotationDirection = 'clockwise' | 'counter-clockwise';
 
-export type GameMode = 'pvp' | 'pve' | 'online';
+export type GameMode = 'pvp' | 'ai';
 export type RotationMode = 'manual' | 'auto';
 export type AIDifficulty = 'easy' | 'medium' | 'hard' | 'expert' | 'master';
+
+export interface AIOption {
+  move: Move;
+  rotation: Rotation;
+  score: number;
+}
 
 export interface GameSettings {
   gameMode: GameMode;
@@ -35,20 +41,11 @@ export interface GameState {
   lastRotation: {
     blockIndex: BlockPosition;
     direction: RotationDirection;
+    timestamp?: number;
   } | null;
   isGameOver: boolean;
   isProcessingMove: boolean;
   settings: GameSettings;
-}
-
-export interface OnlineGameState extends GameState {
-  gameId: string;
-  players: {
-    black: string;
-    white: string | null;
-  };
-  spectators: string[];
-  isWaiting: boolean;
 }
 
 export interface Move {
